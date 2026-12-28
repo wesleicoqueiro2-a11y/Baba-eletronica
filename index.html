@@ -1,668 +1,311 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>Babá Eletrônica Local</title>
-    <!-- Tailwind CSS via CDN -->
-    <script src="https://cdn.tailwindcss.com"></script>
-    <!-- PeerJS via CDN para conexão WebRTC P2P -->
-    <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
-    <!-- Google Fonts: Inter -->
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <style>
-        body {
-            font-family: 'Inter', sans-serif;
-            background-color: #09090b; /* Zinc 950 */
-            color: #f4f4f5; /* Zinc 100 */
-            touch-action: manipulation;
-            overscroll-behavior: none;
-        }
-        /* Animação para alerta de choro */
-        @keyframes pulse-red {
-            0%, 100% { box-shadow: inset 0 0 0 0 rgba(239, 68, 68, 0); }
-            50% { box-shadow: inset 0 0 0 24px rgba(239, 68, 68, 0.85); }
-        }
-        .cry-alert-active {
-            animation: pulse-red 0.8s infinite;
-        }
-        /* Esconder scrollbar mantendo funcionalidade */
-        ::-webkit-scrollbar {
-            width: 0px;
-            background: transparent;
-        }
-    </style>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Babá Eletrônica P2P</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 </head>
-<body class="min-h-screen flex flex-col justify-between select-none">
+<body class="bg-zinc-950 text-zinc-100 min-h-screen flex flex-col items-center justify-between p-4 select-none">
 
-    <!-- Notificação Flutuante (Substitui alert/confirm) -->
-    <div id="toast" class="fixed top-4 left-1/2 -translate-x-1/2 z-50 hidden px-5 py-3 rounded-2xl bg-zinc-800/95 border border-zinc-700 text-sm font-medium text-white shadow-2xl transition-all duration-300 text-center w-[90%] max-w-sm">
-        <span id="toast-message">Mensagem</span>
+  <!-- Tela Preta (Modo Quarto Escuro) -->
+  <div id="blackoutOverlay" class="hidden fixed inset-0 bg-black z-50 flex flex-col items-center justify-center gap-4 p-6 text-center">
+    <p class="text-zinc-500 text-sm">Modo Tela Preta ativo (câmera ligada)</p>
+    <button id="exitBlackoutBtn" class="px-5 py-3 rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-200 text-sm font-medium">
+      Sair da Tela Preta
+    </button>
+  </div>
+
+  <header class="w-full max-w-md flex items-center justify-between">
+    <div>
+      <h1 class="text-lg font-semibold">Babá Eletrônica</h1>
+      <p id="statusText" class="text-xs text-zinc-400">Escolha o modo de cada celular</p>
+    </div>
+    <span id="connBadge" class="text-xs px-2.5 py-1 rounded-full bg-zinc-800 text-zinc-300">Offline</span>
+  </header>
+
+  <main class="w-full max-w-md flex-1 flex flex-col justify-center gap-4 my-4">
+    <!-- Seleção Inicial -->
+    <div id="modeSelect" class="grid grid-cols-2 gap-3">
+      <button id="btnCameraMode" class="p-5 rounded-2xl bg-zinc-900 border border-zinc-800 hover:border-emerald-500 flex flex-col items-center gap-2">
+        <span class="text-2xl">📷</span>
+        <span class="font-semibold">Câmera</span>
+        <span class="text-xs text-zinc-400 text-center">Fica no quarto com o bebê</span>
+      </button>
+      <button id="btnMonitorMode" class="p-5 rounded-2xl bg-zinc-900 border border-zinc-800 hover:border-sky-500 flex flex-col items-center gap-2">
+        <span class="text-2xl">📱</span>
+        <span class="font-semibold">Monitor</span>
+        <span class="text-xs text-zinc-400 text-center">Fica com você</span>
+      </button>
     </div>
 
-    <!-- Overlay de Tela Preta (Modo Economia/Escuro no Quarto) -->
-    <div id="black-screen-overlay" class="fixed inset-0 bg-black z-50 hidden flex-col items-center justify-center p-6 text-center cursor-pointer" onclick="toggleBlackScreen(false)">
-        <p class="text-zinc-800 text-sm font-medium">Tela escurecida para não acordar o bebê</p>
-        <p class="text-zinc-900 text-xs mt-2">Toque em qualquer lugar para acender</p>
+    <!-- Painel Câmera -->
+    <div id="cameraPanel" class="hidden flex flex-col gap-3">
+      <div class="rounded-2xl overflow-hidden bg-black border border-zinc-800 aspect-[3/4] relative">
+        <video id="localVideo" autoplay playsinline muted class="w-full h-full object-cover"></video>
+      </div>
+
+      <div class="rounded-xl bg-zinc-900 border border-zinc-800 p-3 flex items-center justify-between">
+        <div>
+          <p class="text-[11px] uppercase tracking-wider text-zinc-400">Código da sala</p>
+          <p id="roomCodeDisplay" class="text-2xl font-mono font-bold tracking-widest text-emerald-400">----</p>
+        </div>
+        <button id="copyCodeBtn" class="px-3 py-2 rounded-lg bg-zinc-800 text-xs font-medium">Copiar</button>
+      </div>
+
+      <!-- Medidor de ruído -->
+      <div class="rounded-xl bg-zinc-900 border border-zinc-800 p-3">
+        <div class="flex justify-between text-xs text-zinc-400 mb-1.5">
+          <span>Microfone do quarto</span>
+          <span id="audioLevelLabel">0%</span>
+        </div>
+        <div class="w-full h-2.5 rounded-full bg-zinc-800 overflow-hidden">
+          <div id="audioBar" class="h-full w-0 bg-emerald-500 transition-all duration-75"></div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-3 gap-2">
+        <button id="flipCamBtn" class="py-3 rounded-xl bg-zinc-900 border border-zinc-800 text-xs font-medium">Virar</button>
+        <button id="wakeLockBtn" class="py-3 rounded-xl bg-zinc-900 border border-zinc-800 text-xs font-medium">Tela Ativa</button>
+        <button id="blackoutBtn" class="py-3 rounded-xl bg-zinc-900 border border-zinc-800 text-xs font-medium">Tela Preta</button>
+      </div>
     </div>
 
-    <!-- TELA INICIAL -->
-    <main id="screen-home" class="flex-1 flex flex-col items-center justify-center p-6 max-w-md mx-auto w-full">
-        <div class="mb-8 text-center">
-            <div class="inline-flex items-center justify-center w-16 h-16 rounded-3xl bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 mb-4">
-                <!-- Ícone de Câmera/Bebê SVG -->
-                <svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 10.5l4.72-4.72a.75.75 0 011.28.53v11.38a.75.75 0 01-1.28.53l-4.72-4.72M4.5 18.75h9a2.25 2.25 0 002.25-2.25v-9a2.25 2.25 0 00-2.25-2.25h-9A2.25 2.25 0 002.25 7.5v9a2.25 2.25 0 002.25 2.25z" />
-                </svg>
-            </div>
-            <h1 class="text-2xl font-bold tracking-tight text-white">Babá Eletrônica Local</h1>
-            <p class="text-sm text-zinc-400 mt-2">Conexão direta (P2P) entre dois celulares, sem instalar nada e sem luz forte no quarto.</p>
-        </div>
+    <!-- Painel Monitor -->
+    <div id="monitorPanel" class="hidden flex flex-col gap-3">
+      <div class="flex gap-2">
+        <input id="codeInput" type="tel" maxlength="4" placeholder="Código (ex: 4911)"
+          class="flex-1 px-4 py-3 rounded-xl bg-zinc-900 border border-zinc-800 text-center font-mono text-lg tracking-widest focus:outline-none focus:border-sky-500" />
+        <button id="connectBtn" class="px-5 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 font-semibold text-sm">
+          Conectar
+        </button>
+      </div>
 
-        <div class="w-full space-y-4">
-            <button onclick="startCameraMode()" class="w-full p-5 rounded-3xl bg-zinc-900 hover:bg-zinc-800 active:scale-[0.98] border border-zinc-800 transition flex items-center gap-4 text-left shadow-lg">
-                <div class="w-12 h-12 rounded-2xl bg-emerald-500/15 text-emerald-400 flex items-center justify-center shrink-0">
-                    <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M6.827 6.175A2.31 2.31 0 015.186 7.23c-.38.054-.757.112-1.134.175C2.999 7.58 2.25 8.507 2.25 9.574V18a2.25 2.25 0 002.25 2.25h15A2.25 2.25 0 0021.75 18V9.574c0-1.067-.75-1.994-1.802-2.169a47.865 47.865 0 00-1.134-.175 2.31 2.31 0 01-1.64-1.055l-.822-1.316a2.192 2.192 0 00-1.736-1.039 48.774 48.774 0 00-5.232 0 2.192 2.192 0 00-1.736 1.039l-.821 1.316z" />
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 12.75a4.5 4.5 0 11-9 0 4.5 4.5 0 019 0z" />
-                    </svg>
-                </div>
-                <div>
-                    <h2 class="font-semibold text-white text-lg">Modo Câmera</h2>
-                    <p class="text-xs text-zinc-400">Deixar no quarto apontado para o bebê</p>
-                </div>
-            </button>
+      <div class="rounded-2xl overflow-hidden bg-black border border-zinc-800 aspect-[3/4] relative">
+        <video id="remoteVideo" autoplay playsinline muted class="w-full h-full object-cover"></video>
+        <!-- Elemento de áudio dedicado para forçar sessão de mídia no Android/iOS -->
+        <audio id="remoteAudio" autoplay playsinline></audio>
+      </div>
 
-            <button onclick="openMonitorSetup()" class="w-full p-5 rounded-3xl bg-zinc-900 hover:bg-zinc-800 active:scale-[0.98] border border-zinc-800 transition flex items-center gap-4 text-left shadow-lg">
-                <div class="w-12 h-12 rounded-2xl bg-indigo-500/15 text-indigo-400 flex items-center justify-center shrink-0">
-                    <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M10.5 1.5H8.25A2.25 2.25 0 006 3.75v16.5a2.25 2.25 0 002.25 2.25h7.5A2.25 2.25 0 0018 20.25V3.75a2.25 2.25 0 00-2.25-2.25H13.5m-3 0V3h3V1.5m-3 0h3m-3 18.75h3" />
-                    </svg>
-                </div>
-                <div>
-                    <h2 class="font-semibold text-white text-lg">Modo Monitor</h2>
-                    <p class="text-xs text-zinc-400">Levar comigo para ver e ouvir o quarto</p>
-                </div>
-            </button>
-        </div>
+      <button id="enableAudioBtn" class="w-full py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 font-semibold text-sm">
+        🔊 Ativar Áudio (Toque aqui)
+      </button>
+    </div>
+  </main>
 
-        <!-- Aviso discreto -->
-        <div class="mt-8 p-4 rounded-2xl bg-zinc-900/60 border border-zinc-800/80 text-xs text-zinc-400 space-y-1.5 leading-relaxed">
-            <p><strong class="text-zinc-300">Dica de uso:</strong> Deixe o celular do quarto conectado ao carregador e em modo "Não Perturbe".</p>
-            <p>O áudio é transmitido <strong>apenas do quarto para o monitor</strong>, evitando ruídos externos perto do bebê.</p>
-        </div>
-    </main>
+  <footer class="w-full max-w-md text-center text-[11px] text-zinc-500">
+    Dica: no monitor, toque em "Ativar Áudio" após conectar para destravar o som.
+  </footer>
 
-    <!-- TELA: MODO CÂMERA (QUARTO) -->
-    <section id="screen-camera" class="hidden flex-1 flex-col h-screen max-w-md mx-auto w-full relative">
-        <!-- Cabeçalho -->
-        <div class="p-4 flex items-center justify-between bg-zinc-950/90 border-b border-zinc-900 z-10">
-            <button onclick="goHome()" class="p-2 rounded-xl bg-zinc-900 text-zinc-300 hover:bg-zinc-800">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 19.5L8.25 12l7.5-7.5" />
-                </svg>
-            </button>
-            <div class="flex items-center gap-2">
-                <span id="cam-status-dot" class="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse"></span>
-                <span id="cam-status-text" class="text-xs font-medium text-zinc-300">Iniciando câmera...</span>
-            </div>
-            <button onclick="copyRoomCode()" class="px-3 py-1.5 rounded-xl bg-zinc-900 border border-zinc-800 text-xs font-mono font-bold text-emerald-400 tracking-widest">
-                <span id="cam-code-badge">------</span>
-            </button>
-        </div>
+  <script>
+    const PREFIX = 'baba-p2p-';
+    let peer = null;
+    let localStream = null;
+    let currentCall = null;
+    let facingMode = 'environment';
+    let wakeLock = null;
+    let audioCtx = null;
+    let analyser = null;
+    let rafId = null;
 
-        <!-- Preview de Vídeo -->
-        <div class="relative flex-1 bg-black overflow-hidden flex items-center justify-center">
-            <video id="local-video" autoplay playsinline muted class="w-full h-full object-cover"></video>
-            
-            <!-- Cartão de Código Flutuante -->
-            <div class="absolute bottom-4 left-4 right-4 bg-zinc-950/85 backdrop-blur-md border border-zinc-800/80 rounded-3xl p-4 text-center">
-                <p class="text-[11px] uppercase tracking-wider text-zinc-400 font-medium">Digite este código no celular Monitor</p>
-                <div class="flex items-center justify-center gap-3 mt-1">
-                    <span id="cam-code-large" class="text-3xl font-mono font-bold tracking-[0.2em] text-white">----</span>
-                    <button onclick="copyRoomCode()" class="p-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200" title="Copiar código">
-                        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" d="M15.666 3.888A2.25 2.25 0 0013.5 2.25h-3c-1.03 0-1.9.693-2.166 1.638m7.332 0c.055.194.084.4.084.612v0a.75.75 0 01-.75.75H9a.75.75 0 01-.75-.75v0c0-.212.03-.418.084-.612m7.332 0c.646.049 1.288.11 1.927.184 1.1.128 1.907 1.077 1.907 2.185V19.5a2.25 2.25 0 01-2.25 2.25H6.75A2.25 2.25 0 014.5 19.5V6.257c0-1.108.806-2.057 1.907-2.185a48.208 48.208 0 011.927-.184" />
-                        </svg>
-                    </button>
-                </div>
-            </div>
-        </div>
+    const statusText = document.getElementById('statusText');
+    const connBadge = document.getElementById('connBadge');
+    const modeSelect = document.getElementById('modeSelect');
+    const cameraPanel = document.getElementById('cameraPanel');
+    const monitorPanel = document.getElementById('monitorPanel');
+    const localVideo = document.getElementById('localVideo');
+    const remoteVideo = document.getElementById('remoteVideo');
+    const remoteAudio = document.getElementById('remoteAudio');
+    const enableAudioBtn = document.getElementById('enableAudioBtn');
 
-        <!-- Controles da Câmera -->
-        <div class="p-4 bg-zinc-950 border-t border-zinc-900 grid grid-cols-4 gap-2">
-            <button onclick="switchCamera()" class="flex flex-col items-center justify-center p-3 rounded-2xl bg-zinc-900 active:bg-zinc-800 text-zinc-200 gap-1">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
-                </svg>
-                <span class="text-[10px] font-medium">Virar</span>
-            </button>
+    function setStatus(msg, badge = null, color = 'bg-zinc-800 text-zinc-300') {
+      statusText.textContent = msg;
+      if (badge) {
+        connBadge.textContent = badge;
+        connBadge.className = `text-xs px-2.5 py-1 rounded-full ${color}`;
+      }
+    }
 
-            <button id="btn-torch" onclick="toggleTorch()" class="flex flex-col items-center justify-center p-3 rounded-2xl bg-zinc-900 active:bg-zinc-800 text-zinc-200 gap-1">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 13.5l10.5-11.25L12 10.5h8.25L9.75 21.75 12 13.5H3.75z" />
-                </svg>
-                <span class="text-[10px] font-medium">Lanterna</span>
-            </button>
+    function randomCode() {
+      return String(Math.floor(1000 + Math.random() * 9000));
+    }
 
-            <button id="btn-wakelock" onclick="toggleWakeLock()" class="flex flex-col items-center justify-center p-3 rounded-2xl bg-zinc-900 active:bg-zinc-800 text-zinc-200 gap-1">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v2.25m6.364.386l-1.591 1.591M21 12h-2.25m-.386 6.364l-1.591-1.591M12 18.75V21m-4.773-4.227l-1.591 1.591M5.25 12H3m4.227-4.773L5.636 5.636M15.75 12a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0z" />
-                </svg>
-                <span id="wakelock-label" class="text-[10px] font-medium">Tela Ativa</span>
-            </button>
-
-            <button onclick="toggleBlackScreen(true)" class="flex flex-col items-center justify-center p-3 rounded-2xl bg-zinc-900 active:bg-zinc-800 text-zinc-200 gap-1">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M21.752 15.002A9.718 9.718 0 0118 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 003 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 009.002-5.998z" />
-                </svg>
-                <span class="text-[10px] font-medium">Tela Preta</span>
-            </button>
-        </div>
-    </section>
-
-    <!-- TELA: CONECTAR MONITOR -->
-    <section id="screen-monitor-setup" class="hidden flex-1 flex-col items-center justify-center p-6 max-w-md mx-auto w-full">
-        <div class="w-full mb-6">
-            <button onclick="goHome()" class="inline-flex items-center gap-2 text-sm text-zinc-400 hover:text-white mb-6">
-                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 19.5L8.25 12l7.5-7.5" />
-                </svg>
-                Voltar
-            </button>
-            <h2 class="text-2xl font-bold text-white">Conectar ao Quarto</h2>
-            <p class="text-sm text-zinc-400 mt-1">Digite o código exibido na tela do celular que ficou no quarto.</p>
-        </div>
-
-        <div class="w-full space-y-4">
-            <input id="monitor-code-input" type="text" maxlength="6" placeholder="EX: 4829"
-                class="w-full text-center text-3xl font-mono font-bold tracking-[0.25em] uppercase py-5 px-4 rounded-3xl bg-zinc-900 border border-zinc-800 text-white placeholder:text-zinc-700 focus:outline-none focus:border-indigo-500 transition">
-            
-            <button onclick="connectToCamera()" class="w-full py-4 rounded-3xl bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98] font-semibold text-white text-lg transition shadow-lg shadow-indigo-900/30">
-                Conectar
-            </button>
-        </div>
-    </section>
-
-    <!-- TELA: MODO MONITOR (ASSISTINDO) -->
-    <section id="screen-monitor" class="hidden flex-1 flex-col h-screen max-w-md mx-auto w-full relative bg-black">
-        <!-- Cabeçalho Flutuante -->
-        <div class="p-4 flex items-center justify-between bg-zinc-950/90 border-b border-zinc-900 z-20">
-            <button onclick="goHome()" class="p-2 rounded-xl bg-zinc-900 text-zinc-300 hover:bg-zinc-800">
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 19.5L8.25 12l7.5-7.5" />
-                </svg>
-            </button>
-            <div class="flex items-center gap-2">
-                <span id="mon-status-dot" class="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse"></span>
-                <span id="mon-status-text" class="text-xs font-medium text-zinc-300">Conectando...</span>
-            </div>
-            <button onclick="reconnectMonitor()" class="px-3 py-1.5 rounded-xl bg-zinc-900 border border-zinc-800 text-xs font-medium text-zinc-300 hover:bg-zinc-800">
-                Reconectar
-            </button>
-        </div>
-
-        <!-- Área do Vídeo Recebido -->
-        <div id="video-container" class="relative flex-1 bg-black overflow-hidden flex items-center justify-center">
-            <video id="remote-video" autoplay playsinline class="w-full h-full object-contain transition-transform duration-200"></video>
-            
-            <!-- Placeholder enquanto não carrega -->
-            <div id="remote-placeholder" class="absolute inset-0 flex flex-col items-center justify-center text-zinc-500 p-6 text-center pointer-events-none">
-                <svg class="w-10 h-10 mb-3 animate-pulse text-zinc-600" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 10.5l4.72-4.72a.75.75 0 011.28.53v11.38a.75.75 0 01-1.28.53l-4.72-4.72M4.5 18.75h9a2.25 2.25 0 002.25-2.25v-9a2.25 2.25 0 00-2.25-2.25h-9A2.25 2.25 0 002.25 7.5v9a2.25 2.25 0 002.25 2.25z" />
-                </svg>
-                <p class="text-sm">Aguardando imagem do quarto...</p>
-            </div>
-
-            <!-- Botão de Zoom Rápido -->
-            <button onclick="toggleZoom()" class="absolute bottom-3 right-3 px-3 py-1.5 rounded-full bg-zinc-900/80 backdrop-blur border border-zinc-700/80 text-xs font-medium text-white z-10">
-                Zoom: <span id="zoom-label">1x</span>
-            </button>
-        </div>
-
-        <!-- Painel de Áudio, Ruído e Alerta de Choro -->
-        <div class="p-4 bg-zinc-950 border-t border-zinc-900 space-y-4 z-20">
-            <!-- Medidor de Ruído em Tempo Real -->
-            <div>
-                <div class="flex justify-between items-center text-[11px] text-zinc-400 mb-1.5">
-                    <span>Nível de ruído no quarto</span>
-                    <span id="noise-value" class="font-mono text-zinc-300">0%</span>
-                </div>
-                <div class="relative w-full h-3.5 bg-zinc-900 rounded-full overflow-hidden border border-zinc-800">
-                    <div id="noise-bar" class="h-full w-0 bg-emerald-500 transition-all duration-75 rounded-full"></div>
-                    <!-- Linha indicadora do limite de alerta -->
-                    <div id="threshold-marker" class="absolute top-0 bottom-0 w-0.5 bg-red-500" style="left: 55%;"></div>
-                </div>
-            </div>
-
-            <!-- Slider de Sensibilidade do Alerta -->
-            <div class="flex items-center gap-3">
-                <span class="text-[11px] text-zinc-400 shrink-0">Sensibilidade:</span>
-                <input id="sensitivity-slider" type="range" min="15" max="90" value="55"
-                    oninput="updateThresholdMarker(this.value)"
-                    class="w-full accent-indigo-500 h-1.5 bg-zinc-800 rounded-lg cursor-pointer">
-            </div>
-
-            <!-- Botões de Controle Rápido -->
-            <div class="grid grid-cols-2 gap-3">
-                <button id="btn-audio-toggle" onclick="toggleRemoteAudio()" class="flex items-center justify-center gap-2 py-3.5 px-4 rounded-2xl bg-indigo-600 text-white font-semibold text-sm active:scale-[0.98] transition">
-                    <svg id="icon-sound-on" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M19.114 5.636a9 9 0 010 12.728M16.463 8.288a5.25 5.25 0 010 7.424M6.75 8.25l4.72-4.72a.75.75 0 011.28.53v15.88a.75.75 0 01-1.28.53l-4.72-4.72H4.51c-.88 0-1.704-.507-1.938-1.354A9.01 9.01 0 012.25 12c0-.83.112-1.633.322-2.396C2.806 8.756 3.63 8.25 4.51 8.25H6.75z" />
-                    </svg>
-                    <span id="audio-toggle-label">Som Ligado</span>
-                </button>
-
-                <button id="btn-cry-alert" onclick="toggleCryAlert()" class="flex items-center justify-center gap-2 py-3.5 px-4 rounded-2xl bg-zinc-900 border border-zinc-800 text-zinc-300 font-semibold text-sm active:scale-[0.98] transition">
-                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M14.857 17.082a23.848 23.848 0 005.454-1.31A8.967 8.967 0 0118 9.75v-.7V9A6 6 0 006 9v.75a8.967 8.967 0 01-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 01-5.714 0m5.714 0a3 3 0 11-5.714 0" />
-                    </svg>
-                    <span id="cry-alert-label">Alerta Off</span>
-                </button>
-            </div>
-        </div>
-    </section>
-
-    <script>
-        // ==========================================
-        // VARIÁVEIS GLOBAIS E CONFIGURAÇÃO
-        // ==========================================
-        const PEER_PREFIX = 'baba-local-br-';
-        let peer = null;
-        let currentCall = null;
-        let localStream = null;
-        let currentFacingMode = 'environment'; // Começa na câmera traseira
-        let torchEnabled = false;
-        let wakeLock = null;
-        let targetRoomCode = '';
-        let zoomLevel = 1;
-
-        // Áudio e Detecção de Choro
-        let audioCtx = null;
-        let analyser = null;
-        let audioInterval = null;
-        let isRemoteMuted = false;
-        let cryAlertEnabled = false;
-        let cryThreshold = 55;
-        let lastVibrationTime = 0;
-
-        // ==========================================
-        // UTILITÁRIOS DE INTERFACE
-        // ==========================================
-        function showScreen(screenId) {
-            ['screen-home', 'screen-camera', 'screen-monitor-setup', 'screen-monitor'].forEach(id => {
-                document.getElementById(id).classList.add('hidden');
-                document.getElementById(id).classList.remove('flex');
-            });
-            const target = document.getElementById(screenId);
-            target.classList.remove('hidden');
-            target.classList.add('flex');
+    async function startMedia(facing = 'environment') {
+      if (localStream) {
+        localStream.getTracks().forEach(t => t.stop());
+      }
+      const constraints = {
+        video: { facingMode: { ideal: facing } },
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
         }
+      };
+      localStream = await navigator.mediaDevices.getUserMedia(constraints);
+      localVideo.srcObject = localStream;
+      setupAudioMeter(localStream);
+      return localStream;
+    }
 
-        function showToast(msg, duration = 3000) {
-            const toast = document.getElementById('toast');
-            document.getElementById('toast-message').textContent = msg;
-            toast.classList.remove('hidden');
-            clearTimeout(window._toastTimer);
-            window._toastTimer = setTimeout(() => toast.classList.add('hidden'), duration);
+    function setupAudioMeter(stream) {
+      if (rafId) cancelAnimationFrame(rafId);
+      if (audioCtx) audioCtx.close().catch(() => {});
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContextClass) return;
+
+      audioCtx = new AudioContextClass();
+      const src = audioCtx.createMediaStreamSource(stream);
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 256;
+      src.connect(analyser);
+
+      const data = new Uint8Array(analyser.frequencyBinCount);
+      const bar = document.getElementById('audioBar');
+      const label = document.getElementById('audioLevelLabel');
+
+      function tick() {
+        analyser.getByteFrequencyData(data);
+        const avg = data.reduce((a, b) => a + b, 0) / data.length;
+        const pct = Math.min(100, Math.round((avg / 128) * 100));
+        bar.style.width = pct + '%';
+        label.textContent = pct + '%';
+        rafId = requestAnimationFrame(tick);
+      }
+      tick();
+    }
+
+    // MODO CÂMERA
+    document.getElementById('btnCameraMode').addEventListener('click', async () => {
+      modeSelect.classList.add('hidden');
+      cameraPanel.classList.remove('hidden');
+
+      const code = randomCode();
+      document.getElementById('roomCodeDisplay').textContent = code;
+      setStatus('Solicitando câmera e microfone...', 'Iniciando');
+
+      try {
+        await startMedia(facingMode);
+        peer = new Peer(PREFIX + code);
+
+        peer.on('open', () => {
+          setStatus('Aguardando o monitor conectar...', 'Pronto', 'bg-emerald-900 text-emerald-300');
+        });
+
+        peer.on('call', (call) => {
+          currentCall = call;
+          call.answer(localStream);
+          setStatus('Transmitindo vídeo e áudio', 'Ao vivo', 'bg-emerald-600 text-white');
+          call.on('close', () => setStatus('Monitor desconectou', 'Aguardando'));
+        });
+
+        peer.on('error', (err) => {
+          setStatus('Erro na conexão: ' + err.type, 'Erro', 'bg-red-900 text-red-200');
+        });
+      } catch (err) {
+        setStatus('Falha ao acessar câmera/microfone: ' + err.message, 'Bloqueado', 'bg-red-900 text-red-200');
+      }
+    });
+
+    document.getElementById('copyCodeBtn').addEventListener('click', async () => {
+      const code = document.getElementById('roomCodeDisplay').textContent;
+      try { await navigator.clipboard.writeText(code); } catch (_) {}
+      setStatus('Código ' + code + ' copiado');
+    });
+
+    document.getElementById('flipCamBtn').addEventListener('click', async () => {
+      facingMode = facingMode === 'environment' ? 'user' : 'environment';
+      await startMedia(facingMode);
+      if (currentCall && peer) {
+        const targetId = currentCall.peer;
+        currentCall.close();
+        currentCall = peer.call(targetId, localStream);
+      }
+    });
+
+    document.getElementById('wakeLockBtn').addEventListener('click', async (e) => {
+      try {
+        if ('wakeLock' in navigator) {
+          wakeLock = await navigator.wakeLock.request('screen');
+          e.target.textContent = 'Tela Ligada ✓';
         }
+      } catch (_) {
+        setStatus('Wake Lock não suportado neste navegador');
+      }
+    });
 
-        function generateShortCode() {
-            // Gera um código numérico de 4 dígitos fácil de digitar
-            return Math.floor(1000 + Math.random() * 9000).toString();
-        }
+    document.getElementById('blackoutBtn').addEventListener('click', () => {
+      document.getElementById('blackoutOverlay').classList.remove('hidden');
+    });
+    document.getElementById('exitBlackoutBtn').addEventListener('click', () => {
+      document.getElementById('blackoutOverlay').classList.add('hidden');
+    });
 
-        function copyRoomCode() {
-            const code = document.getElementById('cam-code-large').textContent;
-            if (!code || code === '----') return;
-            const tempInput = document.createElement('input');
-            tempInput.value = code;
-            document.body.appendChild(tempInput);
-            tempInput.select();
-            document.execCommand('copy');
-            document.body.removeChild(tempInput);
-            showToast(`Código ${code} copiado!`);
-        }
+    // MODO MONITOR
+    document.getElementById('btnMonitorMode').addEventListener('click', () => {
+      modeSelect.classList.add('hidden');
+      monitorPanel.classList.remove('hidden');
+      peer = new Peer();
+      peer.on('open', () => setStatus('Digite o código da câmera e toque em Conectar', 'Pronto'));
+      peer.on('error', (err) => setStatus('Erro: ' + err.type, 'Erro', 'bg-red-900 text-red-200'));
+    });
 
-        function goHome() {
-            cleanup();
-            showScreen('screen-home');
-        }
+    function attachRemoteStream(remoteStream) {
+      // Garante que as faixas de áudio estejam habilitadas
+      remoteStream.getAudioTracks().forEach(track => { track.enabled = true; });
 
-        function cleanup() {
-            if (currentCall) { currentCall.close(); currentCall = null; }
-            if (peer) { peer.destroy(); peer = null; }
-            if (localStream) {
-                localStream.getTracks().forEach(t => t.stop());
-                localStream = null;
-            }
-            if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
-            if (audioInterval) { clearInterval(audioInterval); audioInterval = null; }
-            if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
-            document.getElementById('video-container').classList.remove('cry-alert-active');
-        }
+      remoteVideo.srcObject = remoteStream;
+      remoteVideo.playsInline = true;
+      remoteVideo.autoplay = true;
+      remoteVideo.muted = true; // começa mudo só para o autoplay de vídeo não ser bloqueado
+      remoteVideo.play().catch(() => {});
 
-        // ==========================================
-        // MODO CÂMERA (QUARTO DO BEBÊ)
-        // ==========================================
-        async function startCameraMode() {
-            showScreen('screen-camera');
-            setCamStatus('Aguardando permissões...', 'amber');
-            
-            const code = generateShortCode();
-            document.getElementById('cam-code-large').textContent = code;
-            document.getElementById('cam-code-badge').textContent = code;
+      // Cria um stream só de áudio no elemento <audio> para registrar sessão de mídia no Android/iOS
+      const audioOnlyStream = new MediaStream(remoteStream.getAudioTracks());
+      remoteAudio.srcObject = audioOnlyStream;
+      remoteAudio.autoplay = true;
+      remoteAudio.muted = false;
+      remoteAudio.volume = 1.0;
+    }
 
-            const streamOk = await initLocalCamera(currentFacingMode);
-            if (!streamOk) return;
+    document.getElementById('connectBtn').addEventListener('click', async () => {
+      const code = document.getElementById('codeInput').value.trim();
+      if (code.length < 4 || !peer) return;
 
-            // Inicializar PeerJS com o código curto
-            peer = new Peer(PEER_PREFIX + code);
+      setStatus('Conectando à câmera...', 'Conectando', 'bg-sky-900 text-sky-200');
 
-            peer.on('open', () => {
-                setCamStatus('Aguardando monitor...', 'amber');
-                toggleWakeLock(true); // Tenta ativar tela sempre ligada
-            });
+      // Stream vazio apenas para iniciar a chamada WebRTC sem enviar áudio do restaurante para o quarto
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const dest = ctx.createMediaStreamDestination();
+      const silentTrack = dest.stream.getAudioTracks()[0];
+      const emptyStream = new MediaStream(silentTrack ? [silentTrack] : []);
 
-            // Quando o Monitor ligar/chamar
-            peer.on('call', (call) => {
-                currentCall = call;
-                // Responde enviando vídeo e áudio do quarto (unilateral)
-                call.answer(localStream);
-                setCamStatus('Monitor conectado', 'emerald');
-                showToast('Monitor conectado ao quarto!');
+      const call = peer.call(PREFIX + code, emptyStream);
+      currentCall = call;
 
-                call.on('close', () => {
-                    setCamStatus('Aguardando monitor...', 'amber');
-                });
-            });
+      call.on('stream', (remoteStream) => {
+        attachRemoteStream(remoteStream);
+        setStatus('Conectado — toque em "Ativar Áudio" se não ouvir', 'Ao vivo', 'bg-emerald-600 text-white');
+      });
 
-            peer.on('error', (err) => {
-                console.error(err);
-                if (err.type === 'unavailable-id') {
-                    showToast('Código em uso, gerando novo...');
-                    startCameraMode();
-                } else {
-                    setCamStatus('Erro na conexão', 'red');
-                }
-            });
-        }
+      call.on('error', () => setStatus('Falha ao conectar na sala', 'Erro', 'bg-red-900 text-red-200'));
+    });
 
-        async function initLocalCamera(facingMode) {
-            try {
-                if (localStream) {
-                    localStream.getTracks().forEach(t => t.stop());
-                }
-                localStream = await navigator.mediaDevices.getUserMedia({
-                    video: { facingMode: facingMode },
-                    audio: { echoCancellation: true, noiseSuppression: true }
-                });
-                const videoEl = document.getElementById('local-video');
-                videoEl.srcObject = localStream;
-                torchEnabled = false;
-                updateTorchButton();
-                return true;
-            } catch (err) {
-                console.error(err);
-                showToast('Permita o acesso à câmera e microfone para continuar.', 5000);
-                setCamStatus('Sem permissão', 'red');
-                return false;
-            }
-        }
-
-        async function switchCamera() {
-            currentFacingMode = currentFacingMode === 'environment' ? 'user' : 'environment';
-            await initLocalCamera(currentFacingMode);
-            // Atualiza o vídeo na chamada ativa se já houver monitor conectado
-            if (currentCall && currentCall.peerConnection) {
-                const videoTrack = localStream.getVideoTracks()[0];
-                const sender = currentCall.peerConnection.getSenders().find(s => s.track && s.track.kind === 'video');
-                if (sender && videoTrack) sender.replaceTrack(videoTrack);
-            }
-        }
-
-        async function toggleTorch() {
-            if (!localStream) return;
-            const track = localStream.getVideoTracks()[0];
-            if (!track) return;
-            try {
-                const capabilities = track.getCapabilities ? track.getCapabilities() : {};
-                if (!capabilities.torch) {
-                    showToast('Lanterna não suportada nesta câmera. Use o modo Tela Preta.');
-                    return;
-                }
-                torchEnabled = !torchEnabled;
-                await track.applyConstraints({ advanced: [{ torch: torchEnabled }] });
-                updateTorchButton();
-            } catch (e) {
-                showToast('Não foi possível ativar a lanterna.');
-            }
-        }
-
-        function updateTorchButton() {
-            const btn = document.getElementById('btn-torch');
-            if (torchEnabled) {
-                btn.classList.add('bg-amber-500/20', 'text-amber-400', 'border', 'border-amber-500/40');
-            } else {
-                btn.classList.remove('bg-amber-500/20', 'text-amber-400', 'border', 'border-amber-500/40');
-            }
-        }
-
-        async function toggleWakeLock(forceOn = false) {
-            if (!('wakeLock' in navigator)) {
-                if (!forceOn) showToast('Seu navegador não suporta bloqueio de tela ativa.');
-                return;
-            }
-            const btn = document.getElementById('btn-wakelock');
-            try {
-                if (wakeLock && !forceOn) {
-                    await wakeLock.release();
-                    wakeLock = null;
-                    btn.classList.remove('bg-emerald-500/20', 'text-emerald-400');
-                    showToast('Bloqueio de tela desativado.');
-                } else if (!wakeLock) {
-                    wakeLock = await navigator.wakeLock.request('screen');
-                    btn.classList.add('bg-emerald-500/20', 'text-emerald-400');
-                    if (!forceOn) showToast('Tela mantida ativa!');
-                }
-            } catch (e) {
-                console.log('WakeLock erro:', e);
-            }
-        }
-
-        function toggleBlackScreen(show) {
-            const overlay = document.getElementById('black-screen-overlay');
-            if (show) {
-                overlay.classList.remove('hidden');
-                overlay.classList.add('flex');
-            } else {
-                overlay.classList.add('hidden');
-                overlay.classList.remove('flex');
-            }
-        }
-
-        function setCamStatus(text, color) {
-            document.getElementById('cam-status-text').textContent = text;
-            const dot = document.getElementById('cam-status-dot');
-            dot.className = `w-2.5 h-2.5 rounded-full bg-${color}-500 ${color === 'amber' ? 'animate-pulse' : ''}`;
-        }
-
-        // ==========================================
-        // MODO MONITOR (RESTAURANTE / PAIS)
-        // ==========================================
-        function openMonitorSetup() {
-            showScreen('screen-monitor-setup');
-            document.getElementById('monitor-code-input').focus();
-        }
-
-        function connectToCamera() {
-            const code = document.getElementById('monitor-code-input').value.trim().toUpperCase();
-            if (code.length < 4) {
-                showToast('Digite o código completo exibido no quarto.');
-                return;
-            }
-            targetRoomCode = code;
-            showScreen('screen-monitor');
-            setMonStatus('Conectando...', 'amber');
-
-            if (peer) peer.destroy();
-            peer = new Peer();
-
-            peer.on('open', () => {
-                initiateMonitorCall();
-            });
-
-            peer.on('error', (err) => {
-                console.error(err);
-                setMonStatus('Desconectado', 'red');
-                showToast('Não foi possível conectar. Verifique o código.');
-            });
-        }
-
-        function initiateMonitorCall() {
-            // Cria um canvas vazio/stream mudo apenas para iniciar a chamada WebRTC (unilateral)
-            const canvas = document.createElement('canvas');
-            canvas.width = 2; canvas.height = 2;
-            const dummyStream = canvas.captureStream(1);
-
-            currentCall = peer.call(PEER_PREFIX + targetRoomCode, dummyStream);
-
-            currentCall.on('stream', (remoteStream) => {
-                const videoEl = document.getElementById('remote-video');
-                videoEl.srcObject = remoteStream;
-                videoEl.muted = isRemoteMuted;
-                videoEl.play().catch(() => {
-                    showToast('Toque em "Som Ligado" para ativar o áudio.');
-                });
-                document.getElementById('remote-placeholder').classList.add('hidden');
-                setMonStatus('Conectado', 'emerald');
-                setupAudioMonitor(remoteStream);
-            });
-
-            currentCall.on('close', () => {
-                setMonStatus('Desconectado', 'red');
-                document.getElementById('remote-placeholder').classList.remove('hidden');
-            });
-        }
-
-        function reconnectMonitor() {
-            if (!targetRoomCode) return;
-            setMonStatus('Reconectando...', 'amber');
-            if (currentCall) currentCall.close();
-            if (peer && !peer.destroyed) {
-                initiateMonitorCall();
-            } else {
-                connectToCamera();
-            }
-        }
-
-        function setMonStatus(text, color) {
-            document.getElementById('mon-status-text').textContent = text;
-            const dot = document.getElementById('mon-status-dot');
-            dot.className = `w-2.5 h-2.5 rounded-full bg-${color}-500 ${color === 'amber' ? 'animate-pulse' : ''}`;
-        }
-
-        function toggleRemoteAudio() {
-            const videoEl = document.getElementById('remote-video');
-            isRemoteMuted = !isRemoteMuted;
-            videoEl.muted = isRemoteMuted;
-            if (!isRemoteMuted) {
-                videoEl.play().catch(() => {});
-                if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
-            }
-
-            const btn = document.getElementById('btn-audio-toggle');
-            const label = document.getElementById('audio-toggle-label');
-            if (isRemoteMuted) {
-                btn.classList.remove('bg-indigo-600', 'text-white');
-                btn.classList.add('bg-zinc-900', 'text-zinc-400', 'border', 'border-zinc-800');
-                label.textContent = 'Som Mudo';
-            } else {
-                btn.classList.add('bg-indigo-600', 'text-white');
-                btn.classList.remove('bg-zinc-900', 'text-zinc-400', 'border', 'border-zinc-800');
-                label.textContent = 'Som Ligado';
-            }
-        }
-
-        function toggleZoom() {
-            zoomLevel = zoomLevel === 1 ? 1.8 : (zoomLevel === 1.8 ? 2.5 : 1);
-            document.getElementById('remote-video').style.transform = `scale(${zoomLevel})`;
-            document.getElementById('zoom-label').textContent = `${zoomLevel}x`;
-        }
-
-        // ==========================================
-        // MEDIDOR DE RUÍDO E ALERTA DE CHORO
-        // ==========================================
-        function setupAudioMonitor(stream) {
-            if (audioCtx) audioCtx.close().catch(() => {});
-            const AudioContext = window.AudioContext || window.webkitAudioContext;
-            if (!AudioContext) return;
-
-            audioCtx = new AudioContext();
-            const source = audioCtx.createMediaStreamSource(stream);
-            analyser = audioCtx.createAnalyser();
-            analyser.fftSize = 256;
-            source.connect(analyser);
-
-            const dataArray = new Uint8Array(analyser.frequencyBinCount);
-            if (audioInterval) clearInterval(audioInterval);
-
-            audioInterval = setInterval(() => {
-                if (!analyser) return;
-                analyser.getByteFrequencyData(dataArray);
-                let sum = 0;
-                for (let i = 0; i < dataArray.length; i++) sum += dataArray[i];
-                const avg = sum / dataArray.length;
-                // Normaliza para 0-100%
-                const level = Math.min(100, Math.round((avg / 100) * 100));
-
-                const bar = document.getElementById('noise-bar');
-                bar.style.width = level + '%';
-                document.getElementById('noise-value').textContent = level + '%';
-
-                if (level > cryThreshold) {
-                    bar.className = 'h-full bg-red-500 transition-all duration-75 rounded-full';
-                    if (cryAlertEnabled) triggerCryAlert();
-                } else if (level > cryThreshold * 0.7) {
-                    bar.className = 'h-full bg-amber-500 transition-all duration-75 rounded-full';
-                    document.getElementById('video-container').classList.remove('cry-alert-active');
-                } else {
-                    bar.className = 'h-full bg-emerald-500 transition-all duration-75 rounded-full';
-                    document.getElementById('video-container').classList.remove('cry-alert-active');
-                }
-            }, 120);
-        }
-
-        function updateThresholdMarker(val) {
-            cryThreshold = parseInt(val, 10);
-            document.getElementById('threshold-marker').style.left = val + '%';
-        }
-
-        function toggleCryAlert() {
-            cryAlertEnabled = !cryAlertEnabled;
-            const btn = document.getElementById('btn-cry-alert');
-            const label = document.getElementById('cry-alert-label');
-
-            if (cryAlertEnabled) {
-                btn.classList.remove('bg-zinc-900', 'text-zinc-300', 'border-zinc-800');
-                btn.classList.add('bg-red-600/20', 'text-red-400', 'border', 'border-red-500/50');
-                label.textContent = 'Alerta On';
-                showToast('Alerta de choro ativado!');
-            } else {
-                btn.classList.add('bg-zinc-900', 'text-zinc-300', 'border-zinc-800');
-                btn.classList.remove('bg-red-600/20', 'text-red-400', 'border', 'border-red-500/50');
-                label.textContent = 'Alerta Off';
-                document.getElementById('video-container').classList.remove('cry-alert-active');
-            }
-        }
-
-        function triggerCryAlert() {
-            document.getElementById('video-container').classList.add('cry-alert-active');
-            const now = Date.now();
-            if (now - lastVibrationTime > 1500 && navigator.vibrate) {
-                navigator.vibrate([200, 100, 200]);
-                lastVibrationTime = now;
-            }
-        }
-    </script>
+    enableAudioBtn.addEventListener('click', async () => {
+      try {
+        remoteVideo.muted = false;
+        remoteVideo.volume = 1.0;
+        remoteAudio.muted = false;
+        remoteAudio.volume = 1.0;
+        await Promise.allSettled([remoteVideo.play(), remoteAudio.play()]);
+        enableAudioBtn.textContent = '🔊 Áudio Ativado';
+        enableAudioBtn.className = 'w-full py-3.5 rounded-xl bg-zinc-800 border border-emerald-500 text-emerald-300 font-semibold text-sm';
+        setStatus('Áudio ativo — teste o botão de volume do celular', 'Áudio ON', 'bg-emerald-600 text-white');
+      } catch (err) {
+        setStatus('Não foi possível liberar o áudio: ' + err.message);
+      }
+    });
+  </script>
 </body>
 </html>
