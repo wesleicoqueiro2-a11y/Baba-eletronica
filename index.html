@@ -83,9 +83,8 @@
       </div>
 
       <div class="rounded-2xl overflow-hidden bg-black border border-zinc-800 aspect-[3/4] relative">
-        <video id="remoteVideo" autoplay playsinline muted class="w-full h-full object-cover"></video>
-        <!-- Elemento de áudio dedicado para forçar sessão de mídia no Android/iOS -->
-        <audio id="remoteAudio" autoplay playsinline></audio>
+        <video id="remoteVideo" autoplay playsinline webkit-playsinline muted class="w-full h-full object-cover bg-black"></video>
+        <audio id="remoteAudio" autoplay playsinline class="hidden"></audio>
       </div>
 
       <button id="enableAudioBtn" class="w-full py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 font-semibold text-sm">
@@ -95,7 +94,7 @@
   </main>
 
   <footer class="w-full max-w-md text-center text-[11px] text-zinc-500">
-    Dica: no monitor, toque em "Ativar Áudio" após conectar para destravar o som.
+    Dica: conecte primeiro e depois toque em "Ativar Áudio".
   </footer>
 
   <script>
@@ -103,6 +102,7 @@
     let peer = null;
     let localStream = null;
     let currentCall = null;
+    let remoteStreamRef = null;
     let facingMode = 'environment';
     let wakeLock = null;
     let audioCtx = null;
@@ -136,7 +136,7 @@
         localStream.getTracks().forEach(t => t.stop());
       }
       const constraints = {
-        video: { facingMode: { ideal: facing } },
+        video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 } },
         audio: {
           echoCancellation: true,
           noiseSuppression: true,
@@ -145,6 +145,7 @@
       };
       localStream = await navigator.mediaDevices.getUserMedia(constraints);
       localVideo.srcObject = localStream;
+      await localVideo.play().catch(() => {});
       setupAudioMeter(localStream);
       return localStream;
     }
@@ -251,22 +252,26 @@
       peer.on('error', (err) => setStatus('Erro: ' + err.type, 'Erro', 'bg-red-900 text-red-200'));
     });
 
-    function attachRemoteStream(remoteStream) {
-      // Garante que as faixas de áudio estejam habilitadas
-      remoteStream.getAudioTracks().forEach(track => { track.enabled = true; });
+    function attachRemoteStream(remoteStream, unmute = false) {
+      remoteStreamRef = remoteStream;
+      remoteStream.getTracks().forEach(t => { t.enabled = true; });
 
-      remoteVideo.srcObject = remoteStream;
+      if (remoteVideo.srcObject !== remoteStream) {
+        remoteVideo.srcObject = remoteStream;
+      }
       remoteVideo.playsInline = true;
       remoteVideo.autoplay = true;
-      remoteVideo.muted = true; // começa mudo só para o autoplay de vídeo não ser bloqueado
-      remoteVideo.play().catch(() => {});
+      remoteVideo.muted = !unmute;
+      remoteVideo.volume = 1.0;
 
-      // Cria um stream só de áudio no elemento <audio> para registrar sessão de mídia no Android/iOS
-      const audioOnlyStream = new MediaStream(remoteStream.getAudioTracks());
-      remoteAudio.srcObject = audioOnlyStream;
-      remoteAudio.autoplay = true;
-      remoteAudio.muted = false;
-      remoteAudio.volume = 1.0;
+      remoteVideo.onloadedmetadata = () => {
+        remoteVideo.play().catch(() => {});
+        const vTracks = remoteStream.getVideoTracks().length;
+        const dims = `${remoteVideo.videoWidth || 0}x${remoteVideo.videoHeight || 0}`;
+        setStatus(`Conectado (${vTracks} vídeo, ${dims})`, 'Ao vivo', 'bg-emerald-600 text-white');
+      };
+
+      remoteVideo.play().catch(() => {});
     }
 
     document.getElementById('connectBtn').addEventListener('click', async () => {
@@ -275,7 +280,6 @@
 
       setStatus('Conectando à câmera...', 'Conectando', 'bg-sky-900 text-sky-200');
 
-      // Stream vazio apenas para iniciar a chamada WebRTC sem enviar áudio do restaurante para o quarto
       const ctx = new (window.AudioContext || window.webkitAudioContext)();
       const dest = ctx.createMediaStreamDestination();
       const silentTrack = dest.stream.getAudioTracks()[0];
@@ -285,8 +289,8 @@
       currentCall = call;
 
       call.on('stream', (remoteStream) => {
-        attachRemoteStream(remoteStream);
-        setStatus('Conectado — toque em "Ativar Áudio" se não ouvir', 'Ao vivo', 'bg-emerald-600 text-white');
+        attachRemoteStream(remoteStream, false);
+        setStatus('Stream recebido — aguardando quadro de vídeo...', 'Conectado', 'bg-sky-700 text-white');
       });
 
       call.on('error', () => setStatus('Falha ao conectar na sala', 'Erro', 'bg-red-900 text-red-200'));
@@ -294,16 +298,26 @@
 
     enableAudioBtn.addEventListener('click', async () => {
       try {
-        remoteVideo.muted = false;
-        remoteVideo.volume = 1.0;
-        remoteAudio.muted = false;
-        remoteAudio.volume = 1.0;
-        await Promise.allSettled([remoteVideo.play(), remoteAudio.play()]);
+        if (remoteStreamRef) {
+          attachRemoteStream(remoteStreamRef, true);
+        } else {
+          remoteVideo.muted = false;
+          remoteVideo.volume = 1.0;
+        }
+        await remoteVideo.play();
         enableAudioBtn.textContent = '🔊 Áudio Ativado';
         enableAudioBtn.className = 'w-full py-3.5 rounded-xl bg-zinc-800 border border-emerald-500 text-emerald-300 font-semibold text-sm';
-        setStatus('Áudio ativo — teste o botão de volume do celular', 'Áudio ON', 'bg-emerald-600 text-white');
       } catch (err) {
-        setStatus('Não foi possível liberar o áudio: ' + err.message);
+        // Fallback: se o vídeo travar ao tirar o mute, mantém o vídeo mudo e toca o áudio no <audio>
+        remoteVideo.muted = true;
+        await remoteVideo.play().catch(() => {});
+        if (remoteStreamRef) {
+          remoteAudio.srcObject = remoteStreamRef;
+          remoteAudio.muted = false;
+          remoteAudio.volume = 1.0;
+          await remoteAudio.play().catch(() => {});
+        }
+        setStatus('Áudio via fallback ativo: ' + err.message);
       }
     });
   </script>
